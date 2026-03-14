@@ -40,6 +40,15 @@ android {
     buildFeatures {
         compose = true
     }
+
+    packaging {
+        jniLibs {
+            // Store .so files uncompressed and 16 KB-aligned inside the APK.
+            // Required for Android 15+ devices with 16 KB page sizes.
+            // AGP 8.3+ will automatically apply 16384-byte zipalign when this is false.
+            useLegacyPackaging = false
+        }
+    }
 }
 
 dependencies {
