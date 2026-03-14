@@ -37,7 +37,7 @@ import com.time.applauncher.myguide.presentation.components.SectionHeader
 import com.time.applauncher.myguide.ui.theme.LocalDimens
 
 @Composable
-fun HomeScreen(modifier: Modifier = Modifier) {
+fun HomeScreen(modifier: Modifier = Modifier, onCaptureMilestone: () -> Unit = {}) {
     val dimens = LocalDimens.current
     LazyColumn(
         modifier = modifier
@@ -49,7 +49,7 @@ fun HomeScreen(modifier: Modifier = Modifier) {
         item { HomeHeader() }
         item { ActiveMissionCard() }
         item { GoalsOverview() }
-        item { DailyProofCard() }
+        item { DailyProofCard(onCapture = onCaptureMilestone) }
         item { ScheduleSection() }
     }
 }
@@ -143,7 +143,7 @@ private fun GoalsOverview() {
 }
 
 @Composable
-private fun DailyProofCard() {
+private fun DailyProofCard(onCapture: () -> Unit = {}) {
     val dimens = LocalDimens.current
     GlassmorphicCard(modifier = Modifier.fillMaxWidth()) {
         Column(
@@ -178,7 +178,7 @@ private fun DailyProofCard() {
             )
             Spacer(modifier = Modifier.height(dimens.space2Xl))
             Button(
-                onClick = {},
+                onClick = onCapture,
                 modifier = Modifier.fillMaxWidth(),
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
             ) {

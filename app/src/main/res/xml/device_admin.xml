@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<device-admin>
+    <uses-policies>
+        <!-- Required to lock the app as a device administrator.
+             This is what prevents the user from uninstalling the app
+             without first removing admin rights. -->
+        <force-lock />
+        <wipe-data />
+    </uses-policies>
+</device-admin>

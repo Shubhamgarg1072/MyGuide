@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MarkEmailRead
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Icon
@@ -33,6 +34,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -40,6 +42,7 @@ import com.time.applauncher.myguide.presentation.auth.AuthState
 import com.time.applauncher.myguide.presentation.auth.AuthViewModel
 import com.time.applauncher.myguide.presentation.components.GlassmorphicCard
 import com.time.applauncher.myguide.presentation.components.GradientButton
+import com.time.applauncher.myguide.ui.theme.Dimensions
 import com.time.applauncher.myguide.ui.theme.LocalDimens
 
 @Composable
@@ -74,132 +77,219 @@ fun LoginScreen(
     ) {
         Spacer(modifier = Modifier.weight(1f))
 
-        // App title
-        Text(
-            text = "VisionTrack",
-            style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Bold),
-            color = MaterialTheme.colorScheme.primary,
-        )
-        Spacer(modifier = Modifier.height(dimens.spaceSm))
-        Text(
-            text = if (isSigningUp) "Create an account to track your visions"
-                   else "Sign in to continue your journey",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
-        Spacer(modifier = Modifier.height(dimens.space2Xl))
+        if (authState is AuthState.VerificationEmailSent) {
+            // Verification email sent UI
+            VerificationSentContent(
+                email = email,
+                isLoading = false,
+                onResend = { viewModel.resendVerificationEmail(email, password) },
+                onBackToLogin = {
+                    isSigningUp = false
+                    viewModel.resetState()
+                },
+                dimens = dimens,
+            )
+        } else {
+            // App title
+            Text(
+                text = "VisionTrack",
+                style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.primary,
+            )
+            Spacer(modifier = Modifier.height(dimens.spaceSm))
+            Text(
+                text = if (isSigningUp) "Create an account to track your visions"
+                       else "Sign in to continue your journey",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Spacer(modifier = Modifier.height(dimens.space2Xl))
 
-        // Form card
-        GlassmorphicCard(
-            modifier = Modifier.fillMaxWidth(),
-            backgroundColor = androidx.compose.ui.graphics.Color(0x229D50BB),
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(dimens.space2Xl),
-                horizontalAlignment = Alignment.CenterHorizontally,
+            // Form card
+            GlassmorphicCard(
+                modifier = Modifier.fillMaxWidth(),
+                backgroundColor = androidx.compose.ui.graphics.Color(0x229D50BB),
             ) {
-                OutlinedTextField(
-                    value = email,
-                    onValueChange = { email = it },
-                    label = { Text("Email", color = MaterialTheme.colorScheme.onSurface) },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Default.Email,
-                            contentDescription = "Email",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(dimens.iconLg),
-                        )
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = MaterialTheme.colorScheme.primary,
-                        unfocusedBorderColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f),
-                        focusedTextColor = MaterialTheme.colorScheme.onBackground,
-                        unfocusedTextColor = MaterialTheme.colorScheme.onBackground,
-                    ),
-                )
-                Spacer(modifier = Modifier.height(dimens.spaceLg))
-
-                OutlinedTextField(
-                    value = password,
-                    onValueChange = { password = it },
-                    label = { Text("Password", color = MaterialTheme.colorScheme.onSurface) },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Default.Lock,
-                            contentDescription = "Password",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(dimens.iconLg),
-                        )
-                    },
-                    trailingIcon = {
-                        val image = if (passwordVisible) Icons.Default.Visibility
-                                    else Icons.Default.VisibilityOff
-                        IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(dimens.space2Xl),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    OutlinedTextField(
+                        value = email,
+                        onValueChange = { email = it },
+                        label = { Text("Email", color = MaterialTheme.colorScheme.onSurface) },
+                        leadingIcon = {
                             Icon(
-                                imageVector = image,
-                                contentDescription = "Toggle password visibility",
-                                tint = MaterialTheme.colorScheme.onSurface,
+                                imageVector = Icons.Default.Email,
+                                contentDescription = "Email",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(dimens.iconLg),
                             )
-                        }
-                    },
-                    visualTransformation = if (passwordVisible) VisualTransformation.None
-                                           else PasswordVisualTransformation(),
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = MaterialTheme.colorScheme.primary,
-                        unfocusedBorderColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f),
-                        focusedTextColor = MaterialTheme.colorScheme.onBackground,
-                        unfocusedTextColor = MaterialTheme.colorScheme.onBackground,
-                    ),
-                )
-
-                Spacer(modifier = Modifier.height(dimens.space2Xl))
-
-                if (authState is AuthState.Error) {
-                    Text(
-                        text = (authState as AuthState.Error).message,
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(bottom = dimens.spaceLg),
-                    )
-                }
-
-                GradientButton(
-                    text = if (isSigningUp) "Sign Up" else "Login",
-                    onClick = {
-                        if (isSigningUp) viewModel.signUp(email, password)
-                        else viewModel.login(email, password)
-                    },
-                    gradient = Brush.linearGradient(
-                        colors = listOf(
-                            MaterialTheme.colorScheme.primary,
-                            MaterialTheme.colorScheme.secondary,
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = MaterialTheme.colorScheme.primary,
+                            unfocusedBorderColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f),
+                            focusedTextColor = MaterialTheme.colorScheme.onBackground,
+                            unfocusedTextColor = MaterialTheme.colorScheme.onBackground,
                         ),
-                    ),
-                    modifier = Modifier.fillMaxWidth(),
-                    enabled = authState !is AuthState.Loading,
-                    isLoading = authState is AuthState.Loading,
-                )
-
-                Spacer(modifier = Modifier.height(dimens.spaceLg))
-
-                TextButton(onClick = { isSigningUp = !isSigningUp }) {
-                    Text(
-                        text = if (isSigningUp) "Already have an account? Login"
-                               else "Don't have an account? Sign Up",
-                        color = MaterialTheme.colorScheme.primary,
                     )
+                    Spacer(modifier = Modifier.height(dimens.spaceLg))
+
+                    OutlinedTextField(
+                        value = password,
+                        onValueChange = { password = it },
+                        label = { Text("Password", color = MaterialTheme.colorScheme.onSurface) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.Lock,
+                                contentDescription = "Password",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(dimens.iconLg),
+                            )
+                        },
+                        trailingIcon = {
+                            val image = if (passwordVisible) Icons.Default.Visibility
+                                        else Icons.Default.VisibilityOff
+                            IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                                Icon(
+                                    imageVector = image,
+                                    contentDescription = "Toggle password visibility",
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
+                        },
+                        visualTransformation = if (passwordVisible) VisualTransformation.None
+                                               else PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = MaterialTheme.colorScheme.primary,
+                            unfocusedBorderColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f),
+                            focusedTextColor = MaterialTheme.colorScheme.onBackground,
+                            unfocusedTextColor = MaterialTheme.colorScheme.onBackground,
+                        ),
+                    )
+
+                    Spacer(modifier = Modifier.height(dimens.space2Xl))
+
+                    if (authState is AuthState.Error) {
+                        Text(
+                            text = (authState as AuthState.Error).message,
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(bottom = dimens.spaceLg),
+                        )
+                    }
+
+                    GradientButton(
+                        text = if (isSigningUp) "Sign Up" else "Login",
+                        onClick = {
+                            if (isSigningUp) viewModel.signUp(email, password)
+                            else viewModel.login(email, password)
+                        },
+                        gradient = Brush.linearGradient(
+                            colors = listOf(
+                                MaterialTheme.colorScheme.primary,
+                                MaterialTheme.colorScheme.secondary,
+                            ),
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = authState !is AuthState.Loading,
+                        isLoading = authState is AuthState.Loading,
+                    )
+
+                    Spacer(modifier = Modifier.height(dimens.spaceLg))
+
+                    TextButton(onClick = {
+                        isSigningUp = !isSigningUp
+                        viewModel.resetState()
+                    }) {
+                        Text(
+                            text = if (isSigningUp) "Already have an account? Login"
+                                   else "Don't have an account? Sign Up",
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
                 }
             }
         }
 
         Spacer(modifier = Modifier.weight(1f))
+    }
+}
+
+@Composable
+private fun VerificationSentContent(
+    email: String,
+    isLoading: Boolean,
+    onResend: () -> Unit,
+    onBackToLogin: () -> Unit,
+    dimens: Dimensions,
+) {
+    GlassmorphicCard(
+        modifier = Modifier.fillMaxWidth(),
+        backgroundColor = androidx.compose.ui.graphics.Color(0x229D50BB),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(dimens.space2Xl),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Icon(
+                imageVector = Icons.Default.MarkEmailRead,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(dimens.iconLg * 3),
+            )
+
+            Spacer(modifier = Modifier.height(dimens.spaceLg))
+
+            Text(
+                text = "Verify your email",
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.onBackground,
+            )
+
+            Spacer(modifier = Modifier.height(dimens.spaceSm))
+
+            Text(
+                text = "A verification link has been sent to\n$email\n\nPlease check your inbox and click the link to activate your account.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center,
+            )
+
+            Spacer(modifier = Modifier.height(dimens.space2Xl))
+
+            GradientButton(
+                text = "Resend Verification Email",
+                onClick = onResend,
+                gradient = Brush.linearGradient(
+                    colors = listOf(
+                        MaterialTheme.colorScheme.primary,
+                        MaterialTheme.colorScheme.secondary,
+                    ),
+                ),
+                modifier = Modifier.fillMaxWidth(),
+                enabled = !isLoading,
+                isLoading = isLoading,
+            )
+
+            Spacer(modifier = Modifier.height(dimens.spaceLg))
+
+            TextButton(onClick = onBackToLogin) {
+                Text(
+                    text = "Back to Login",
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+        }
     }
 }

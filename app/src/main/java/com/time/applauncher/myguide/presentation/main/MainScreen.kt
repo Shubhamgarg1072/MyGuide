@@ -11,11 +11,13 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.time.applauncher.myguide.presentation.camera.CameraScreen
 import com.time.applauncher.myguide.presentation.components.BottomNavBar
 import com.time.applauncher.myguide.presentation.screens.CommunityScreen
 import com.time.applauncher.myguide.presentation.screens.HomeScreen
 import com.time.applauncher.myguide.presentation.screens.RoadmapScreen
 import com.time.applauncher.myguide.presentation.screens.WidgetScreen
+import com.time.applauncher.myguide.presentation.settings.SettingsScreen
 
 sealed class NavScreen(val route: String) {
     data object Home : NavScreen("home")
@@ -23,6 +25,7 @@ sealed class NavScreen(val route: String) {
     data object Community : NavScreen("community")
     data object Settings : NavScreen("settings")
     data object WidgetMock : NavScreen("widget")
+    data object Camera : NavScreen("camera")
 }
 
 @Composable
@@ -68,7 +71,10 @@ fun AppNavHost(navController: NavHostController) {
         startDestination = NavScreen.Home.route
     ) {
         composable(NavScreen.Home.route) {
-            HomeScreen()
+            HomeScreen(onCaptureMilestone = { navController.navigate(NavScreen.Camera.route) })
+        }
+        composable(NavScreen.Camera.route) {
+            CameraScreen(onBack = { navController.popBackStack() })
         }
         composable(NavScreen.Roadmap.route) {
             RoadmapScreen()
@@ -77,8 +83,7 @@ fun AppNavHost(navController: NavHostController) {
             CommunityScreen()
         }
         composable(NavScreen.Settings.route) {
-            // Navigating to the WidgetScreen as a placeholder for Settings just to show the 4th screen
-            WidgetScreen()
+            SettingsScreen()
         }
         composable(NavScreen.WidgetMock.route) {
             WidgetScreen()

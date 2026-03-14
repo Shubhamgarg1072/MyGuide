@@ -82,4 +82,16 @@ dependencies {
     // Firebase
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.auth)
+    implementation(libs.firebase.storage)
+    implementation(libs.firebase.firestore)
+    // CameraX
+    implementation(libs.androidx.camera.camera2)
+    implementation(libs.androidx.camera.lifecycle)
+    implementation(libs.androidx.camera.view)
+    // ML Kit Face Detection
+    implementation(libs.mlkit.face.detection)
+    // Accompanist Permissions
+    implementation(libs.accompanist.permissions)
+    // Guava – required for ListenableFuture used by ProcessCameraProvider.getInstance()
+    implementation(libs.guava)
 }
