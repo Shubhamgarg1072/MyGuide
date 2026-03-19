@@ -43,22 +43,35 @@ class FaceDetectionViewModel @Inject constructor(
     private val firestore = FirebaseFirestore.getInstance()
     private val auth = FirebaseAuth.getInstance()
 
+    // Single shared detector – created once, closed in onCleared()
+    private val faceDetector = FaceDetection.getClient(
+        FaceDetectorOptions.Builder()
+            .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
+            .setMinFaceSize(0.1f)
+            .build()
+    )
+
     private val _uploadState = MutableStateFlow<FaceUploadState>(FaceUploadState.Idle)
     val uploadState: StateFlow<FaceUploadState> = _uploadState
 
     private val _faceDetectedLive = MutableStateFlow(false)
     val faceDetectedLive: StateFlow<Boolean> = _faceDetectedLive
 
-    /** Called by the camera analyzer on every preview frame */
+    /** Called by the camera analyzer on every preview frame. */
     fun onLiveFaceResult(detected: Boolean) {
         _faceDetectedLive.value = detected
+    }
+
+    /** Surface errors that originate outside the ViewModel (e.g. camera capture failure). */
+    fun onCaptureError(message: String) {
+        _uploadState.value = FaceUploadState.Error(message)
     }
 
     /**
      * Full pipeline:
      * 1. ML Kit face detection on captured bitmap
      * 2. Average-hash (aHash) computation
-     * 3. Hamming-distance duplicate check against last 10 uploaded hashes (stored in Firestore)
+     * 3. Hamming-distance duplicate check against last 10 uploaded hashes (Firestore)
      * 4. JPEG compression at 80 % quality
      * 5. Upload to Firebase Storage → faces/{uid}/{timestamp}.jpg
      * 6. Persist updated hash list in Firestore
@@ -75,8 +88,8 @@ class FaceDetectionViewModel @Inject constructor(
             try {
                 val normalized = rotateBitmap(bitmap, rotationDegrees)
 
-                // Step 1 – face detection (bitmap is already rotated, so pass 0)
-                val hasFace = detectFace(normalized, 0)
+                // Step 1 – face detection (bitmap already rotated, so rotation = 0)
+                val hasFace = detectFace(normalized)
                 if (!hasFace) {
                     _uploadState.value = FaceUploadState.NoFaceDetected
                     return@launch
@@ -98,11 +111,25 @@ class FaceDetectionViewModel @Inject constructor(
                 // Step 4 – compress
                 _uploadState.value = FaceUploadState.Uploading
                 val bytes = compressBitmap(normalized, quality = 80)
+                if (bytes.isEmpty()) {
+                    _uploadState.value = FaceUploadState.Error("Image compression failed.")
+                    return@launch
+                }
 
                 // Step 5 – upload to Storage
                 val fileName = "face_${System.currentTimeMillis()}.jpg"
                 val ref = storage.reference.child("faces/$userId/$fileName")
-                ref.putBytes(bytes).await()
+                val snapshot = ref.putBytes(bytes).await()
+
+                // Guard: verify bytes were actually transferred before fetching URL
+                if (snapshot.bytesTransferred == 0L) {
+                    _uploadState.value = FaceUploadState.Error(
+                        "Upload completed but no bytes were transferred. " +
+                        "Check Firebase Storage rules and bucket configuration."
+                    )
+                    return@launch
+                }
+
                 val downloadUrl = ref.downloadUrl.await().toString()
 
                 // Step 6 – save hash in Firestore
@@ -110,21 +137,20 @@ class FaceDetectionViewModel @Inject constructor(
 
                 _uploadState.value = FaceUploadState.Success(downloadUrl)
             } catch (e: Exception) {
-                _uploadState.value = FaceUploadState.Error(e.message ?: "Upload failed.")
+                _uploadState.value = FaceUploadState.Error(
+                    e.message ?: "Upload failed."
+                )
             }
         }
     }
 
     // ── Private helpers ──────────────────────────────────────────────────────
 
-    private suspend fun detectFace(bitmap: Bitmap, rotationDegrees: Int): Boolean =
+    private suspend fun detectFace(bitmap: Bitmap): Boolean =
         suspendCoroutine { cont ->
-            val image = InputImage.fromBitmap(bitmap, rotationDegrees)
-            val options = FaceDetectorOptions.Builder()
-                .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
-                .setMinFaceSize(0.1f)
-                .build()
-            FaceDetection.getClient(options).process(image)
+            // rotation is 0 because the bitmap was already normalised by rotateBitmap()
+            val image = InputImage.fromBitmap(bitmap, 0)
+            faceDetector.process(image)
                 .addOnSuccessListener { faces -> cont.resume(faces.isNotEmpty()) }
                 .addOnFailureListener { e -> cont.resumeWithException(e) }
         }
@@ -148,7 +174,7 @@ class FaceDetectionViewModel @Inject constructor(
         return hash
     }
 
-    /** Number of differing bits between two hashes */
+    /** Number of differing bits between two hashes. */
     private fun hammingDistance(a: Long, b: Long): Int =
         java.lang.Long.bitCount(a xor b)
 
@@ -169,8 +195,10 @@ class FaceDetectionViewModel @Inject constructor(
                 .collection("users").document(userId)
                 .collection("face_proof").document("data")
                 .get().await()
-            @Suppress("UNCHECKED_CAST")
-            (doc.get("hashes") as? List<Long>) ?: emptyList()
+            // Firestore returns numbers as Number (Long or Int depending on magnitude).
+            // Cast via Number.toLong() to avoid ClassCastException from `as? List<Long>`.
+            val rawList = doc.get("hashes") as? List<*>
+            rawList?.mapNotNull { (it as? Number)?.toLong() } ?: emptyList()
         } catch (_: Exception) {
             emptyList()
         }
@@ -198,10 +226,15 @@ class FaceDetectionViewModel @Inject constructor(
         _uploadState.value = FaceUploadState.Idle
     }
 
+    override fun onCleared() {
+        super.onCleared()
+        faceDetector.close()
+    }
+
     companion object {
-        /** Hamming distance below which two images are considered duplicates (out of 64 bits) */
+        /** Hamming distance below which two images are considered duplicates (out of 64 bits). */
         private const val DUPLICATE_THRESHOLD = 10
-        /** Maximum number of hashes retained per user */
+        /** Maximum number of hashes retained per user. */
         private const val MAX_STORED_HASHES = 10
     }
 }

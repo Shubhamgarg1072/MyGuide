@@ -97,8 +97,8 @@ fun CameraScreen(
     // PreviewView created once and reused by AndroidView
     val previewView = remember { PreviewView(context) }
 
-    // ML Kit face detector – closed on dispose
-    val faceDetector = remember {
+    // Dedicated detector for the live preview overlay (separate from ViewModel's detector)
+    val previewFaceDetector = remember {
         FaceDetection.getClient(
             FaceDetectorOptions.Builder()
                 .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
@@ -115,7 +115,7 @@ fun CameraScreen(
     DisposableEffect(Unit) {
         onDispose {
             cameraExecutor.shutdown()
-            faceDetector.close()
+            previewFaceDetector.close()
             viewModel.resetState()
         }
     }
@@ -139,7 +139,7 @@ fun CameraScreen(
                             mediaImage,
                             proxy.imageInfo.rotationDegrees,
                         )
-                        faceDetector.process(input)
+                        previewFaceDetector.process(input)
                             .addOnSuccessListener(mainExecutor) { faces ->
                                 imageWidth = w
                                 imageHeight = h
@@ -318,9 +318,14 @@ fun CameraScreen(
                         CaptureButton(
                             enabled = faceDetectedLive,
                             onClick = {
-                                captureImage(imageCapture, cameraExecutor) { bitmap, rotation ->
-                                    viewModel.processAndUpload(bitmap, rotation)
-                                }
+                                captureImage(
+                                    imageCapture = imageCapture,
+                                    executor = cameraExecutor,
+                                    onError = { viewModel.onCaptureError(it) },
+                                    onResult = { bitmap, rotation ->
+                                        viewModel.processAndUpload(bitmap, rotation)
+                                    },
+                                )
                             },
                         )
                     }
@@ -448,6 +453,7 @@ private fun PermissionDeniedContent(onBack: () -> Unit, onRequest: () -> Unit) {
 private fun captureImage(
     imageCapture: ImageCapture,
     executor: java.util.concurrent.Executor,
+    onError: (String) -> Unit,
     onResult: (bitmap: Bitmap, rotationDegrees: Int) -> Unit,
 ) {
     imageCapture.takePicture(
@@ -461,7 +467,7 @@ private fun captureImage(
             }
 
             override fun onError(exception: ImageCaptureException) {
-                // Surface the error through the ViewModel if needed
+                onError(exception.message ?: "Image capture failed (code ${exception.imageCaptureError})")
             }
         },
     )
