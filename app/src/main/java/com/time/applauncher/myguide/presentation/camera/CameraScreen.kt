@@ -77,12 +77,11 @@ fun CameraScreen(
     onBack: () -> Unit,
     viewModel: FaceDetectionViewModel = hiltViewModel(),
 ) {
-    val context = LocalContext.current
+    val context        = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val dimens = LocalDimens.current
+    val dimens         = LocalDimens.current
 
-    val uploadState by viewModel.uploadState.collectAsStateWithLifecycle()
-    val faceDetectedLive by viewModel.faceDetectedLive.collectAsStateWithLifecycle()
+    val state by viewModel.state.collectAsStateWithLifecycle()
 
     val cameraPermission = rememberPermissionState(Manifest.permission.CAMERA)
 
@@ -90,12 +89,9 @@ fun CameraScreen(
         if (!cameraPermission.status.isGranted) cameraPermission.launchPermissionRequest()
     }
 
-    // CameraX use cases
-    val imageCapture = remember { ImageCapture.Builder().build() }
+    val imageCapture   = remember { ImageCapture.Builder().build() }
     val cameraExecutor = remember { Executors.newSingleThreadExecutor() }
-
-    // PreviewView created once and reused by AndroidView
-    val previewView = remember { PreviewView(context) }
+    val previewView    = remember { PreviewView(context) }
 
     // Dedicated detector for the live preview overlay (separate from ViewModel's detector)
     val previewFaceDetector = remember {
@@ -107,20 +103,18 @@ fun CameraScreen(
         )
     }
 
-    // Live face bounding boxes for the overlay
     var detectedFaces by remember { mutableStateOf<List<Face>>(emptyList()) }
-    var imageWidth by remember { mutableIntStateOf(1) }
-    var imageHeight by remember { mutableIntStateOf(1) }
+    var imageWidth    by remember { mutableIntStateOf(1) }
+    var imageHeight   by remember { mutableIntStateOf(1) }
 
     DisposableEffect(Unit) {
         onDispose {
             cameraExecutor.shutdown()
             previewFaceDetector.close()
-            viewModel.resetState()
+            viewModel.onIntent(CameraIntent.Reset)
         }
     }
 
-    // Bind camera use cases using the suspend API – no ListenableFuture on the call site
     LaunchedEffect(cameraPermission.status.isGranted, lifecycleOwner) {
         if (!cameraPermission.status.isGranted) return@LaunchedEffect
 
@@ -133,18 +127,18 @@ fun CameraScreen(
                 analysis.setAnalyzer(cameraExecutor) { proxy ->
                     val mediaImage = proxy.image
                     if (mediaImage != null) {
-                        val w = proxy.width
-                        val h = proxy.height
+                        val w     = proxy.width
+                        val h     = proxy.height
                         val input = InputImage.fromMediaImage(
                             mediaImage,
                             proxy.imageInfo.rotationDegrees,
                         )
                         previewFaceDetector.process(input)
                             .addOnSuccessListener(mainExecutor) { faces ->
-                                imageWidth = w
+                                imageWidth  = w
                                 imageHeight = h
                                 detectedFaces = faces
-                                viewModel.onLiveFaceResult(faces.isNotEmpty())
+                                viewModel.onIntent(CameraIntent.LiveFaceResult(faces.isNotEmpty()))
                             }
                             .addOnCompleteListener { proxy.close() }
                     } else {
@@ -172,7 +166,9 @@ fun CameraScreen(
                 imageCapture,
                 analyzer,
             )
-        } catch (_: Exception) { /* camera unavailable */ }
+        } catch (e: Exception) {
+            viewModel.onIntent(CameraIntent.CaptureError("Camera unavailable: ${e.message ?: "unknown error"}"))
+        }
     }
 
     if (!cameraPermission.status.isGranted) {
@@ -188,26 +184,23 @@ fun CameraScreen(
             .fillMaxSize()
             .background(Color.Black),
     ) {
-        // ── Camera Preview ────────────────────────────────────────────────
+        // ── Camera Preview ─────────────────────────────────────────────────
         AndroidView(
             factory = { previewView },
             modifier = Modifier.fillMaxSize(),
         )
 
-        // ── Face bounding-box overlay ────────────────────────────────────
-        if (detectedFaces.isNotEmpty() &&
-            uploadState == FaceUploadState.Idle
-        ) {
+        // ── Face bounding-box overlay ──────────────────────────────────────
+        if (detectedFaces.isNotEmpty() && state.uploadStatus == UploadStatus.Idle) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val scaleX = size.width / imageWidth.toFloat()
                 val scaleY = size.height / imageHeight.toFloat()
                 detectedFaces.forEach { face ->
-                    val box = face.boundingBox
-                    // Mirror X because front camera preview is mirrored
+                    val box  = face.boundingBox
                     val left = size.width - box.right * scaleX
-                    val top = box.top * scaleY
-                    val w = box.width() * scaleX
-                    val h = box.height() * scaleY
+                    val top  = box.top * scaleY
+                    val w    = box.width() * scaleX
+                    val h    = box.height() * scaleY
                     // Outer glow
                     drawRect(
                         color = Color(0xFF00E5FF).copy(alpha = 0.25f),
@@ -223,25 +216,21 @@ fun CameraScreen(
                         style = Stroke(width = 2.5.dp.toPx()),
                     )
                     // Corner accents
-                    val corner = minOf(w, h) * 0.18f
+                    val corner      = minOf(w, h) * 0.18f
                     val accentColor = Color.White
-                    // top-left
                     drawLine(accentColor, Offset(left, top), Offset(left + corner, top), strokeWidth = 4.dp.toPx())
                     drawLine(accentColor, Offset(left, top), Offset(left, top + corner), strokeWidth = 4.dp.toPx())
-                    // top-right
                     drawLine(accentColor, Offset(left + w, top), Offset(left + w - corner, top), strokeWidth = 4.dp.toPx())
                     drawLine(accentColor, Offset(left + w, top), Offset(left + w, top + corner), strokeWidth = 4.dp.toPx())
-                    // bottom-left
                     drawLine(accentColor, Offset(left, top + h), Offset(left + corner, top + h), strokeWidth = 4.dp.toPx())
                     drawLine(accentColor, Offset(left, top + h), Offset(left, top + h - corner), strokeWidth = 4.dp.toPx())
-                    // bottom-right
                     drawLine(accentColor, Offset(left + w, top + h), Offset(left + w - corner, top + h), strokeWidth = 4.dp.toPx())
                     drawLine(accentColor, Offset(left + w, top + h), Offset(left + w, top + h - corner), strokeWidth = 4.dp.toPx())
                 }
             }
         }
 
-        // ── Top bar ───────────────────────────────────────────────────────
+        // ── Top bar ────────────────────────────────────────────────────────
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -266,19 +255,19 @@ fun CameraScreen(
             )
         }
 
-        // ── Live face status badge ────────────────────────────────────────
-        if (uploadState == FaceUploadState.Idle || uploadState == FaceUploadState.NoFaceDetected) {
+        // ── Live face status badge ─────────────────────────────────────────
+        if (state.uploadStatus == UploadStatus.Idle || state.uploadStatus == UploadStatus.NoFaceDetected) {
             Surface(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .statusBarsPadding()
                     .padding(top = 56.dp, end = dimens.spaceMd),
                 shape = MaterialTheme.shapes.extraSmall,
-                color = if (faceDetectedLive) Color(0xFF00C853).copy(alpha = 0.88f)
+                color = if (state.faceDetectedLive) Color(0xFF00C853).copy(alpha = 0.88f)
                         else Color(0xFFD50000).copy(alpha = 0.88f),
             ) {
                 Text(
-                    text = if (faceDetectedLive) "Face Detected ✓" else "No Face",
+                    text = if (state.faceDetectedLive) "Face Detected ✓" else "No Face",
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                     style = MaterialTheme.typography.labelSmall,
                     color = Color.White,
@@ -286,7 +275,7 @@ fun CameraScreen(
             }
         }
 
-        // ── Bottom controls ───────────────────────────────────────────────
+        // ── Bottom controls ────────────────────────────────────────────────
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -295,20 +284,20 @@ fun CameraScreen(
                 .padding(bottom = 40.dp),
             contentAlignment = Alignment.Center,
         ) {
-            when (val state = uploadState) {
-                is FaceUploadState.Idle,
-                is FaceUploadState.NoFaceDetected,
-                is FaceUploadState.DuplicateImage,
+            when (val status = state.uploadStatus) {
+                is UploadStatus.Idle,
+                is UploadStatus.NoFaceDetected,
+                is UploadStatus.DuplicateImage,
                 -> {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        if (state is FaceUploadState.NoFaceDetected) {
+                        if (status is UploadStatus.NoFaceDetected) {
                             StatusLabel(
                                 text = "No face detected — position your face in the frame",
                                 color = Color(0xFFFFD600),
                             )
                             Spacer(modifier = Modifier.height(dimens.spaceLg))
                         }
-                        if (state is FaceUploadState.DuplicateImage) {
+                        if (status is UploadStatus.DuplicateImage) {
                             StatusLabel(
                                 text = "Too similar to a previous upload — try a different pose or expression",
                                 color = Color(0xFFFFD600),
@@ -316,14 +305,14 @@ fun CameraScreen(
                             Spacer(modifier = Modifier.height(dimens.spaceLg))
                         }
                         CaptureButton(
-                            enabled = faceDetectedLive,
+                            enabled = state.faceDetectedLive,
                             onClick = {
                                 captureImage(
                                     imageCapture = imageCapture,
                                     executor = cameraExecutor,
-                                    onError = { viewModel.onCaptureError(it) },
+                                    onError = { viewModel.onIntent(CameraIntent.CaptureError(it)) },
                                     onResult = { bitmap, rotation ->
-                                        viewModel.processAndUpload(bitmap, rotation)
+                                        viewModel.onIntent(CameraIntent.ProcessAndUpload(bitmap, rotation))
                                     },
                                 )
                             },
@@ -331,14 +320,14 @@ fun CameraScreen(
                     }
                 }
 
-                is FaceUploadState.Analyzing,
-                is FaceUploadState.Uploading,
+                is UploadStatus.Analyzing,
+                is UploadStatus.Uploading,
                 -> {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         CircularProgressIndicator(color = Color.White)
                         Spacer(modifier = Modifier.height(dimens.spaceSm))
                         Text(
-                            text = if (state is FaceUploadState.Analyzing) "Detecting face…"
+                            text = if (status is UploadStatus.Analyzing) "Detecting face…"
                                    else "Compressing & uploading…",
                             color = Color.White,
                             style = MaterialTheme.typography.bodyMedium,
@@ -346,7 +335,7 @@ fun CameraScreen(
                     }
                 }
 
-                is FaceUploadState.Success -> {
+                is UploadStatus.Success -> {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Icon(
                             imageVector = Icons.Default.CheckCircle,
@@ -365,11 +354,11 @@ fun CameraScreen(
                     }
                 }
 
-                is FaceUploadState.Error -> {
+                is UploadStatus.Error -> {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        StatusLabel(text = state.message, color = Color(0xFFFF5252))
+                        StatusLabel(text = status.message, color = Color(0xFFFF5252))
                         Spacer(modifier = Modifier.height(dimens.spaceMd))
-                        Button(onClick = { viewModel.resetState() }) { Text("Retry") }
+                        Button(onClick = { viewModel.onIntent(CameraIntent.Reset) }) { Text("Retry") }
                     }
                 }
             }
@@ -377,12 +366,13 @@ fun CameraScreen(
     }
 }
 
-// ── Private composables ───────────────────────────────────────────────────────
+// ── Private composables ────────────────────────────────────────────────────────
 
 @Composable
 private fun CaptureButton(enabled: Boolean, onClick: () -> Unit) {
     IconButton(
         onClick = onClick,
+        enabled = enabled,
         modifier = Modifier
             .size(76.dp)
             .background(
@@ -438,17 +428,14 @@ private fun PermissionDeniedContent(onBack: () -> Unit, onRequest: () -> Unit) {
                 Text("Grant Permission")
             }
             Spacer(modifier = Modifier.height(dimens.spaceLg))
-            Button(
-                onClick = onBack,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
+            Button(onClick = onBack, modifier = Modifier.fillMaxWidth()) {
                 Text("Go Back")
             }
         }
     }
 }
 
-// ── Capture helper ────────────────────────────────────────────────────────────
+// ── Capture helper ─────────────────────────────────────────────────────────────
 
 private fun captureImage(
     imageCapture: ImageCapture,
@@ -460,7 +447,7 @@ private fun captureImage(
         executor,
         object : ImageCapture.OnImageCapturedCallback() {
             override fun onCaptureSuccess(image: ImageProxy) {
-                val bitmap = image.toBitmap()
+                val bitmap   = image.toBitmap()
                 val rotation = image.imageInfo.rotationDegrees
                 image.close()
                 onResult(bitmap, rotation)

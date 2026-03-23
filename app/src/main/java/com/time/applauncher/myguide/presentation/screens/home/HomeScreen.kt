@@ -29,9 +29,9 @@ import com.time.applauncher.myguide.domain.model.Guide
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
-    viewModel: HomeViewModel = hiltViewModel()
+    viewModel: HomeViewModel = hiltViewModel(),
 ) {
-    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val state by viewModel.state.collectAsStateWithLifecycle()
 
     Scaffold(
         topBar = {
@@ -39,28 +39,28 @@ fun HomeScreen(
         }
     ) { innerPadding ->
         PullToRefreshBox(
-            isRefreshing = uiState.isLoading,
-            onRefresh = viewModel::refresh,
+            isRefreshing = state.isLoading,
+            onRefresh = { viewModel.onIntent(HomeIntent.Refresh) },
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
+                .padding(innerPadding),
         ) {
             when {
-                uiState.isLoading && uiState.guides.isEmpty() -> {
+                state.isLoading && state.guides.isEmpty() -> {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator()
                     }
                 }
-                uiState.error != null && uiState.guides.isEmpty() -> {
+                state.error != null && state.guides.isEmpty() -> {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Text(
-                            text = uiState.error ?: "Something went wrong",
-                            color = MaterialTheme.colorScheme.error
+                            text = state.error ?: "Something went wrong",
+                            color = MaterialTheme.colorScheme.error,
                         )
                     }
                 }
                 else -> {
-                    GuideList(guides = uiState.guides)
+                    GuideList(guides = state.guides)
                 }
             }
         }
@@ -71,7 +71,7 @@ fun HomeScreen(
 private fun GuideList(guides: List<Guide>) {
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         items(guides, key = { it.id }) { guide ->
             GuideItem(guide = guide)
@@ -87,7 +87,7 @@ private fun GuideItem(guide: Guide) {
             Text(
                 text = guide.description,
                 style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.padding(top = 4.dp)
+                modifier = Modifier.padding(top = 4.dp),
             )
         }
     }

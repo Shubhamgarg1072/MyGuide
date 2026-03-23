@@ -5,39 +5,85 @@ import androidx.lifecycle.viewModelScope
 import com.google.firebase.auth.FirebaseAuth
 import com.time.applauncher.myguide.data.repository.UninstallPermissionRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import javax.inject.Inject
 
-sealed class AuthState {
-    data object Idle : AuthState()
-    data object Loading : AuthState()
-    data object Success : AuthState()
-    data object VerificationEmailSent : AuthState()
-    data class Error(val message: String) : AuthState()
+// ── State ─────────────────────────────────────────────────────────────────────
+data class AuthUiState(
+    val isLoading: Boolean = false,
+    val error: String? = null,
+    val verificationEmailSent: Boolean = false,
+)
+
+// ── Intent ────────────────────────────────────────────────────────────────────
+sealed class AuthIntent {
+    data class Login(val email: String, val password: String) : AuthIntent()
+    data class SignUp(val email: String, val password: String) : AuthIntent()
+    data class ResendVerification(val email: String, val password: String) : AuthIntent()
+    data object BackToLogin : AuthIntent()
+    data object ClearError : AuthIntent()
 }
 
+// ── Effect ────────────────────────────────────────────────────────────────────
+sealed class AuthEffect {
+    data object NavigateToMain : AuthEffect()
+}
+
+// ── ViewModel ─────────────────────────────────────────────────────────────────
 @HiltViewModel
 class AuthViewModel @Inject constructor(
     private val userRepository: UninstallPermissionRepository,
 ) : ViewModel() {
+
     private val auth: FirebaseAuth = FirebaseAuth.getInstance()
 
-    private val _authState = MutableStateFlow<AuthState>(AuthState.Idle)
-    val authState: StateFlow<AuthState> = _authState
+    private val _state = MutableStateFlow(AuthUiState())
+    val state: StateFlow<AuthUiState> = _state.asStateFlow()
 
-    val isUserLoggedIn: Boolean
-        get() = auth.currentUser != null && auth.currentUser?.isEmailVerified == true
+    private val _effect = MutableSharedFlow<AuthEffect>()
+    val effect: SharedFlow<AuthEffect> = _effect.asSharedFlow()
 
-    fun login(email: String, pass: String) {
+    // null = Firebase hasn't resolved the session yet
+    // true  = signed in with a verified email
+    // false = not signed in
+    private val _isLoggedIn = MutableStateFlow<Boolean?>(null)
+    val isLoggedIn: StateFlow<Boolean?> = _isLoggedIn.asStateFlow()
+
+    private val authStateListener = FirebaseAuth.AuthStateListener { firebaseAuth ->
+        val user = firebaseAuth.currentUser
+        _isLoggedIn.value = user != null && user.isEmailVerified
+    }
+
+    init {
+        auth.addAuthStateListener(authStateListener)
+    }
+
+    fun onIntent(intent: AuthIntent) {
+        when (intent) {
+            is AuthIntent.Login              -> login(intent.email, intent.password)
+            is AuthIntent.SignUp             -> signUp(intent.email, intent.password)
+            is AuthIntent.ResendVerification -> resendVerificationEmail(intent.email, intent.password)
+            is AuthIntent.BackToLogin        -> _state.value = _state.value.copy(
+                verificationEmailSent = false,
+                error = null,
+            )
+            is AuthIntent.ClearError         -> _state.value = _state.value.copy(error = null)
+        }
+    }
+
+    private fun login(email: String, pass: String) {
         if (email.isBlank() || pass.isBlank()) {
-            _authState.value = AuthState.Error("Email and password cannot be empty.")
+            _state.value = _state.value.copy(error = "Email and password cannot be empty.")
             return
         }
-
-        _authState.value = AuthState.Loading
+        _state.value = _state.value.copy(isLoading = true, error = null)
         viewModelScope.launch {
             try {
                 val result = auth.signInWithEmailAndPassword(email.trim(), pass).await()
@@ -45,63 +91,68 @@ class AuthViewModel @Inject constructor(
                     result.user?.let { u ->
                         userRepository.createOrUpdateUser(u.uid, u.email ?: email.trim())
                     }
-                    _authState.value = AuthState.Success
+                    // isLoggedIn flow drives navigation; effect is a backup fast-path
+                    _effect.emit(AuthEffect.NavigateToMain)
                 } else {
                     auth.signOut()
-                    _authState.value = AuthState.Error(
-                        "Email not verified. Please check your inbox or resend the verification email."
+                    _state.value = _state.value.copy(
+                        error = "Email not verified. Please check your inbox or resend the verification email.",
                     )
                 }
             } catch (e: Exception) {
-                _authState.value = AuthState.Error(e.message ?: "Login failed.")
+                _state.value = _state.value.copy(error = e.message ?: "Login failed.")
+            } finally {
+                _state.value = _state.value.copy(isLoading = false)
             }
         }
     }
 
-    fun signUp(email: String, pass: String) {
+    private fun signUp(email: String, pass: String) {
         if (email.isBlank() || pass.isBlank()) {
-            _authState.value = AuthState.Error("Email and password cannot be empty.")
+            _state.value = _state.value.copy(error = "Email and password cannot be empty.")
             return
         }
-
         if (pass.length < 6) {
-            _authState.value = AuthState.Error("Password must be at least 6 characters.")
+            _state.value = _state.value.copy(error = "Password must be at least 6 characters.")
             return
         }
-
-        _authState.value = AuthState.Loading
+        _state.value = _state.value.copy(isLoading = true, error = null)
         viewModelScope.launch {
             try {
                 val result = auth.createUserWithEmailAndPassword(email.trim(), pass).await()
                 result.user?.sendEmailVerification()?.await()
                 auth.signOut()
-                _authState.value = AuthState.VerificationEmailSent
+                _state.value = _state.value.copy(verificationEmailSent = true)
             } catch (e: Exception) {
-                _authState.value = AuthState.Error(e.message ?: "Sign up failed.")
+                _state.value = _state.value.copy(error = e.message ?: "Sign up failed.")
+            } finally {
+                _state.value = _state.value.copy(isLoading = false)
             }
         }
     }
 
-    fun resendVerificationEmail(email: String, pass: String) {
+    private fun resendVerificationEmail(email: String, pass: String) {
         if (email.isBlank() || pass.isBlank()) {
-            _authState.value = AuthState.Error("Email and password cannot be empty.")
+            _state.value = _state.value.copy(error = "Email and password cannot be empty.")
             return
         }
-
-        _authState.value = AuthState.Loading
+        _state.value = _state.value.copy(isLoading = true, error = null)
         viewModelScope.launch {
             try {
                 val result = auth.signInWithEmailAndPassword(email.trim(), pass).await()
                 result.user?.sendEmailVerification()?.await()
                 auth.signOut()
-                _authState.value = AuthState.VerificationEmailSent
+                _state.value = _state.value.copy(verificationEmailSent = true)
             } catch (e: Exception) {
-                _authState.value = AuthState.Error(e.message ?: "Failed to resend verification email.")
+                _state.value = _state.value.copy(error = e.message ?: "Failed to resend verification email.")
+            } finally {
+                _state.value = _state.value.copy(isLoading = false)
             }
         }
     }
 
-    fun resetState() {
-        _authState.value = AuthState.Idle
+    override fun onCleared() {
+        super.onCleared()
+        auth.removeAuthStateListener(authStateListener)
     }
 }

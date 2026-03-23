@@ -16,6 +16,8 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import java.io.ByteArrayOutputStream
@@ -24,24 +26,39 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlin.coroutines.suspendCoroutine
 
-sealed class FaceUploadState {
-    data object Idle : FaceUploadState()
-    data object Analyzing : FaceUploadState()
-    data object NoFaceDetected : FaceUploadState()
-    data object DuplicateImage : FaceUploadState()
-    data object Uploading : FaceUploadState()
-    data class Success(val downloadUrl: String) : FaceUploadState()
-    data class Error(val message: String) : FaceUploadState()
+// ── State ─────────────────────────────────────────────────────────────────────
+data class CameraUiState(
+    val uploadStatus: UploadStatus = UploadStatus.Idle,
+    val faceDetectedLive: Boolean = false,
+)
+
+sealed class UploadStatus {
+    data object Idle : UploadStatus()
+    data object Analyzing : UploadStatus()
+    data object NoFaceDetected : UploadStatus()
+    data object DuplicateImage : UploadStatus()
+    data object Uploading : UploadStatus()
+    data class Success(val downloadUrl: String) : UploadStatus()
+    data class Error(val message: String) : UploadStatus()
 }
 
+// ── Intent ────────────────────────────────────────────────────────────────────
+sealed class CameraIntent {
+    data class LiveFaceResult(val detected: Boolean) : CameraIntent()
+    data class ProcessAndUpload(val bitmap: Bitmap, val rotationDegrees: Int = 0) : CameraIntent()
+    data class CaptureError(val message: String) : CameraIntent()
+    data object Reset : CameraIntent()
+}
+
+// ── ViewModel ─────────────────────────────────────────────────────────────────
 @HiltViewModel
 class FaceDetectionViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
 ) : ViewModel() {
 
-    private val storage = FirebaseStorage.getInstance()
+    private val storage  = FirebaseStorage.getInstance()
     private val firestore = FirebaseFirestore.getInstance()
-    private val auth = FirebaseAuth.getInstance()
+    private val auth      = FirebaseAuth.getInstance()
 
     // Single shared detector – created once, closed in onCleared()
     private val faceDetector = FaceDetection.getClient(
@@ -51,20 +68,16 @@ class FaceDetectionViewModel @Inject constructor(
             .build()
     )
 
-    private val _uploadState = MutableStateFlow<FaceUploadState>(FaceUploadState.Idle)
-    val uploadState: StateFlow<FaceUploadState> = _uploadState
+    private val _state = MutableStateFlow(CameraUiState())
+    val state: StateFlow<CameraUiState> = _state.asStateFlow()
 
-    private val _faceDetectedLive = MutableStateFlow(false)
-    val faceDetectedLive: StateFlow<Boolean> = _faceDetectedLive
-
-    /** Called by the camera analyzer on every preview frame. */
-    fun onLiveFaceResult(detected: Boolean) {
-        _faceDetectedLive.value = detected
-    }
-
-    /** Surface errors that originate outside the ViewModel (e.g. camera capture failure). */
-    fun onCaptureError(message: String) {
-        _uploadState.value = FaceUploadState.Error(message)
+    fun onIntent(intent: CameraIntent) {
+        when (intent) {
+            is CameraIntent.LiveFaceResult  -> _state.update { it.copy(faceDetectedLive = intent.detected) }
+            is CameraIntent.ProcessAndUpload -> processAndUpload(intent.bitmap, intent.rotationDegrees)
+            is CameraIntent.CaptureError    -> _state.update { it.copy(uploadStatus = UploadStatus.Error(intent.message)) }
+            is CameraIntent.Reset           -> _state.update { it.copy(uploadStatus = UploadStatus.Idle) }
+        }
     }
 
     /**
@@ -76,22 +89,22 @@ class FaceDetectionViewModel @Inject constructor(
      * 5. Upload to Firebase Storage → faces/{uid}/{timestamp}.jpg
      * 6. Persist updated hash list in Firestore
      */
-    fun processAndUpload(bitmap: Bitmap, rotationDegrees: Int = 0) {
+    private fun processAndUpload(bitmap: Bitmap, rotationDegrees: Int) {
         val userId = auth.currentUser?.uid ?: run {
-            _uploadState.value = FaceUploadState.Error("User not logged in.")
+            _state.update { it.copy(uploadStatus = UploadStatus.Error("User not logged in.")) }
             return
         }
 
-        _uploadState.value = FaceUploadState.Analyzing
+        _state.update { it.copy(uploadStatus = UploadStatus.Analyzing) }
 
         viewModelScope.launch {
             try {
                 val normalized = rotateBitmap(bitmap, rotationDegrees)
 
-                // Step 1 – face detection (bitmap already rotated, so rotation = 0)
+                // Step 1 – face detection
                 val hasFace = detectFace(normalized)
                 if (!hasFace) {
-                    _uploadState.value = FaceUploadState.NoFaceDetected
+                    _state.update { it.copy(uploadStatus = UploadStatus.NoFaceDetected) }
                     return@launch
                 }
 
@@ -104,29 +117,32 @@ class FaceDetectionViewModel @Inject constructor(
                     hammingDistance(currentHash, prev) < DUPLICATE_THRESHOLD
                 }
                 if (isDuplicate) {
-                    _uploadState.value = FaceUploadState.DuplicateImage
+                    _state.update { it.copy(uploadStatus = UploadStatus.DuplicateImage) }
                     return@launch
                 }
 
                 // Step 4 – compress
-                _uploadState.value = FaceUploadState.Uploading
+                _state.update { it.copy(uploadStatus = UploadStatus.Uploading) }
                 val bytes = compressBitmap(normalized, quality = 80)
                 if (bytes.isEmpty()) {
-                    _uploadState.value = FaceUploadState.Error("Image compression failed.")
+                    _state.update { it.copy(uploadStatus = UploadStatus.Error("Image compression failed.")) }
                     return@launch
                 }
 
                 // Step 5 – upload to Storage
                 val fileName = "face_${System.currentTimeMillis()}.jpg"
-                val ref = storage.reference.child("faces/$userId/$fileName")
+                val ref      = storage.reference.child("faces/$userId/$fileName")
                 val snapshot = ref.putBytes(bytes).await()
 
-                // Guard: verify bytes were actually transferred before fetching URL
                 if (snapshot.bytesTransferred == 0L) {
-                    _uploadState.value = FaceUploadState.Error(
-                        "Upload completed but no bytes were transferred. " +
-                        "Check Firebase Storage rules and bucket configuration."
-                    )
+                    _state.update {
+                        it.copy(
+                            uploadStatus = UploadStatus.Error(
+                                "Upload completed but no bytes were transferred. " +
+                                "Check Firebase Storage rules and bucket configuration."
+                            )
+                        )
+                    }
                     return@launch
                 }
 
@@ -135,20 +151,17 @@ class FaceDetectionViewModel @Inject constructor(
                 // Step 6 – save hash in Firestore
                 saveHash(userId, currentHash, downloadUrl, previousHashes)
 
-                _uploadState.value = FaceUploadState.Success(downloadUrl)
+                _state.update { it.copy(uploadStatus = UploadStatus.Success(downloadUrl)) }
             } catch (e: Exception) {
-                _uploadState.value = FaceUploadState.Error(
-                    e.message ?: "Upload failed."
-                )
+                _state.update { it.copy(uploadStatus = UploadStatus.Error(e.message ?: "Upload failed.")) }
             }
         }
     }
 
-    // ── Private helpers ──────────────────────────────────────────────────────
+    // ── Private helpers ───────────────────────────────────────────────────────
 
     private suspend fun detectFace(bitmap: Bitmap): Boolean =
         suspendCoroutine { cont ->
-            // rotation is 0 because the bitmap was already normalised by rotateBitmap()
             val image = InputImage.fromBitmap(bitmap, 0)
             faceDetector.process(image)
                 .addOnSuccessListener { faces -> cont.resume(faces.isNotEmpty()) }
@@ -174,7 +187,6 @@ class FaceDetectionViewModel @Inject constructor(
         return hash
     }
 
-    /** Number of differing bits between two hashes. */
     private fun hammingDistance(a: Long, b: Long): Int =
         java.lang.Long.bitCount(a xor b)
 
@@ -195,8 +207,6 @@ class FaceDetectionViewModel @Inject constructor(
                 .collection("users").document(userId)
                 .collection("face_proof").document("data")
                 .get().await()
-            // Firestore returns numbers as Number (Long or Int depending on magnitude).
-            // Cast via Number.toLong() to avoid ClassCastException from `as? List<Long>`.
             val rawList = doc.get("hashes") as? List<*>
             rawList?.mapNotNull { (it as? Number)?.toLong() } ?: emptyList()
         } catch (_: Exception) {
@@ -215,15 +225,11 @@ class FaceDetectionViewModel @Inject constructor(
             .collection("face_proof").document("data")
             .set(
                 mapOf(
-                    "hashes" to updated,
-                    "latestUrl" to downloadUrl,
+                    "hashes"      to updated,
+                    "latestUrl"   to downloadUrl,
                     "lastUpdated" to System.currentTimeMillis(),
                 )
             ).await()
-    }
-
-    fun resetState() {
-        _uploadState.value = FaceUploadState.Idle
     }
 
     override fun onCleared() {
@@ -232,9 +238,7 @@ class FaceDetectionViewModel @Inject constructor(
     }
 
     companion object {
-        /** Hamming distance below which two images are considered duplicates (out of 64 bits). */
         private const val DUPLICATE_THRESHOLD = 10
-        /** Maximum number of hashes retained per user. */
-        private const val MAX_STORED_HASHES = 10
+        private const val MAX_STORED_HASHES   = 10
     }
 }

@@ -2,6 +2,7 @@ package com.time.applauncher.myguide.presentation.screens.home
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.time.applauncher.myguide.domain.model.Guide
 import com.time.applauncher.myguide.domain.repository.GuideRepository
 import com.time.applauncher.myguide.domain.usecase.GetGuidesUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -15,33 +16,52 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
+// ── State ─────────────────────────────────────────────────────────────────────
+data class HomeUiState(
+    val guides: List<Guide> = emptyList(),
+    val isLoading: Boolean = false,
+    val error: String? = null,
+)
+
+// ── Intent ────────────────────────────────────────────────────────────────────
+sealed class HomeIntent {
+    data object Refresh : HomeIntent()
+}
+
+// ── ViewModel ─────────────────────────────────────────────────────────────────
 @HiltViewModel
 class HomeViewModel @Inject constructor(
     private val getGuides: GetGuidesUseCase,
-    private val repository: GuideRepository
+    private val repository: GuideRepository,
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(HomeUiState())
-    val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
+    private val _state = MutableStateFlow(HomeUiState())
+    val state: StateFlow<HomeUiState> = _state.asStateFlow()
 
     init {
         observeGuides()
-        refresh()
+        onIntent(HomeIntent.Refresh)
+    }
+
+    fun onIntent(intent: HomeIntent) {
+        when (intent) {
+            is HomeIntent.Refresh -> refresh()
+        }
     }
 
     private fun observeGuides() {
         getGuides()
-            .onEach { guides -> _uiState.update { it.copy(guides = guides) } }
-            .catch { e -> _uiState.update { it.copy(error = e.message) } }
+            .onEach { guides -> _state.update { it.copy(guides = guides) } }
+            .catch { e -> _state.update { it.copy(error = e.message) } }
             .launchIn(viewModelScope)
     }
 
-    fun refresh() {
+    private fun refresh() {
         viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, error = null) }
+            _state.update { it.copy(isLoading = true, error = null) }
             runCatching { repository.refreshGuides() }
-                .onFailure { e -> _uiState.update { it.copy(error = e.message) } }
-            _uiState.update { it.copy(isLoading = false) }
+                .onFailure { e -> _state.update { it.copy(error = e.message) } }
+            _state.update { it.copy(isLoading = false) }
         }
     }
 }

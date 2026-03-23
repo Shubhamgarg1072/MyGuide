@@ -29,7 +29,7 @@ sealed class NavScreen(val route: String) {
 }
 
 @Composable
-fun MainScreen(modifier: Modifier = Modifier) {
+fun MainScreen(modifier: Modifier = Modifier, onLogout: () -> Unit = {}) {
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route ?: NavScreen.Home.route
@@ -59,13 +59,13 @@ fun MainScreen(modifier: Modifier = Modifier) {
         }
     ) { paddingValues ->
         Box(modifier = Modifier.padding(paddingValues)) {
-            AppNavHost(navController = navController)
+            AppNavHost(navController = navController, onLogout = onLogout)
         }
     }
 }
 
 @Composable
-fun AppNavHost(navController: NavHostController) {
+fun AppNavHost(navController: NavHostController, onLogout: () -> Unit) {
     NavHost(
         navController = navController,
         startDestination = NavScreen.Home.route
@@ -83,7 +83,7 @@ fun AppNavHost(navController: NavHostController) {
             CommunityScreen()
         }
         composable(NavScreen.Settings.route) {
-            SettingsScreen()
+            SettingsScreen(onLogout = onLogout)
         }
         composable(NavScreen.WidgetMock.route) {
             WidgetScreen()

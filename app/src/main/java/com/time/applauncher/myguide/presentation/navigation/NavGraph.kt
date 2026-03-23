@@ -5,6 +5,7 @@ import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import com.time.applauncher.myguide.presentation.main.MainScreen
+import com.time.applauncher.myguide.presentation.screens.LoginScreen
 
 sealed class Screen(val route: String) {
     data object Login : Screen("login")
@@ -15,10 +16,10 @@ sealed class Screen(val route: String) {
 fun NavGraph(navController: NavHostController) {
     NavHost(
         navController = navController,
-        startDestination = Screen.Login.route
+        startDestination = Screen.Login.route,
     ) {
         composable(Screen.Login.route) {
-            com.time.applauncher.myguide.presentation.screens.LoginScreen(
+            LoginScreen(
                 onLoginSuccess = {
                     navController.navigate(Screen.MainApp.route) {
                         popUpTo(Screen.Login.route) { inclusive = true }
@@ -27,7 +28,13 @@ fun NavGraph(navController: NavHostController) {
             )
         }
         composable(Screen.MainApp.route) {
-            MainScreen()
+            MainScreen(
+                onLogout = {
+                    navController.navigate(Screen.Login.route) {
+                        popUpTo(Screen.MainApp.route) { inclusive = true }
+                    }
+                }
+            )
         }
     }
 }

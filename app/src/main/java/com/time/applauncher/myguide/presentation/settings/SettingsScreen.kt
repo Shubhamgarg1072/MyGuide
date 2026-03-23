@@ -15,9 +15,10 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.HourglassEmpty
-import androidx.compose.material.icons.filled.Cancel
+import androidx.compose.material.icons.filled.Logout
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -29,6 +30,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,10 +45,20 @@ import com.time.applauncher.myguide.ui.theme.LocalDimens
 
 @Composable
 fun SettingsScreen(
+    onLogout: () -> Unit = {},
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
-    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val state  by viewModel.state.collectAsStateWithLifecycle()
     val dimens = LocalDimens.current
+
+    // Collect one-time navigation effects
+    LaunchedEffect(Unit) {
+        viewModel.effect.collect { effect ->
+            when (effect) {
+                is SettingsEffect.SignedOut -> onLogout()
+            }
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -112,15 +124,11 @@ fun SettingsScreen(
                             color = Color.White,
                         )
                         Text(
-                            text = if (state.user?.deviceAdminEnabled == true)
-                                "Active – app is protected"
-                            else
-                                "Inactive",
+                            text = if (state.user?.deviceAdminEnabled == true) "Active – app is protected"
+                                   else "Inactive",
                             style = MaterialTheme.typography.bodySmall,
-                            color = if (state.user?.deviceAdminEnabled == true)
-                                Color(0xFF00C853)
-                            else
-                                Color(0xFFFF5252),
+                            color = if (state.user?.deviceAdminEnabled == true) Color(0xFF00C853)
+                                    else Color(0xFFFF5252),
                         )
                     }
                 }
@@ -130,8 +138,8 @@ fun SettingsScreen(
             UninstallRequestCard(
                 status = state.uninstallStatus,
                 isLoading = state.isLoading,
-                onRequest = viewModel::requestUninstallPermission,
-                onCancel = viewModel::cancelUninstallRequest,
+                onRequest = { viewModel.onIntent(SettingsIntent.RequestUninstallPermission) },
+                onCancel  = { viewModel.onIntent(SettingsIntent.CancelUninstallRequest) },
             )
 
             state.error?.let { err ->
@@ -142,6 +150,23 @@ fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth(),
                     textAlign = TextAlign.Center,
                 )
+            }
+
+            // ── Sign out ───────────────────────────────────────────────────
+            OutlinedButton(
+                onClick = { viewModel.onIntent(SettingsIntent.SignOut) },
+                modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    contentColor = Color(0xFFFF5252),
+                ),
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Logout,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.size(8.dp))
+                Text("Sign Out")
             }
         }
     }
@@ -168,12 +193,8 @@ private fun UninstallRequestCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = Color.Gray,
             )
-
             Spacer(modifier = Modifier.height(dimens.spaceXs))
-
-            // Status badge
             StatusBadge(status = status)
-
             Spacer(modifier = Modifier.height(dimens.spaceXs))
 
             if (isLoading) {
@@ -194,7 +215,6 @@ private fun UninstallRequestCard(
                             Text("Request Uninstall Permission")
                         }
                     }
-
                     UninstallStatus.PENDING -> {
                         OutlinedButton(
                             onClick = onCancel,
@@ -206,7 +226,6 @@ private fun UninstallRequestCard(
                             Text("Cancel Request")
                         }
                     }
-
                     UninstallStatus.GRANTED -> {
                         Text(
                             text = "Permission granted! You can now remove device admin " +
